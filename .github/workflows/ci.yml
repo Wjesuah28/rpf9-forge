@@ -42,3 +42,27 @@ jobs:
 
       - name: Release build
         run: cargo +stable build --locked --release
+
+      - name: Python environment
+        working-directory: tools-python
+        run: |
+          python3 --version
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+
+      - name: Python tests
+        working-directory: tools-python
+        run: |
+          .venv/bin/ruff check .
+          .venv/bin/python -m pytest -v
+
+      - name: Python Rust interoperability
+        working-directory: tools-python
+        run: |
+          tmp="$(mktemp -d)"
+          .venv/bin/python generate_fixture.py "$tmp/sample.bin" --size 64 --seed 0 > "$tmp/python.txt"
+          ../tools-rust/bin-inspect/target/release/bin-inspect "$tmp/sample.bin" > "$tmp/rust.txt"
+          printf "%s\n" "size_bytes: 64" "sha256: fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108" | diff - "$tmp/python.txt"
+          printf "%s\n" "size_bytes: 64" "prefix_bytes: 32" "prefix_hex: 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f" | diff - "$tmp/rust.txt"
+          printf "%s  %s\n" "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108" "$tmp/sample.bin" | sha256sum --check
+          echo INTEROPERABILITY_PASS
