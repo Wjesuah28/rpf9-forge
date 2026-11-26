@@ -1,0 +1,14 @@
+target/
+__pycache__/
+.venv/
+venv/
+build.64/
+build-win64/
+*.rpf
+*.xvd
+*.dmp
+*.log
+*.iso
+*.zip
+*.7z
+.cache/
