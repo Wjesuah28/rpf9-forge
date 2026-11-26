@@ -66,3 +66,17 @@ jobs:
           printf "%s\n" "size_bytes: 64" "prefix_bytes: 32" "prefix_hex: 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f" | diff - "$tmp/rust.txt"
           printf "%s  %s\n" "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108" "$tmp/sample.bin" | sha256sum --check
           echo INTEROPERABILITY_PASS
+
+      - name: SYN1 Python Rust interoperability
+        working-directory: tools-python
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -f -- "$tmp/sample.syn1" "$tmp/syn1-python.txt" "$tmp/syn1-rust.txt"; rmdir -- "$tmp"' EXIT
+          hash=dd5dbcf9922b4ea652d4ea62e2a3c562de27b3730e78fb018adbfb5289fe2009
+          .venv/bin/python generate_syn1.py "$tmp/sample.syn1" --sizes 3 2 --seed 0 > "$tmp/syn1-python.txt"
+          ../tools-rust/bin-inspect/target/release/bin-inspect --syn1 "$tmp/sample.syn1" > "$tmp/syn1-rust.txt"
+          printf '%s\n' 'records: 2' 'size_bytes: 37' "sha256: $hash" | diff - "$tmp/syn1-python.txt"
+          printf '%s\n' 'format: SYN1' 'version: 1' 'size_bytes: 37' 'records: 2' 'record[0]: offset=32 size=3' 'record[1]: offset=35 size=2' | diff - "$tmp/syn1-rust.txt"
+          printf '%s  %s\n' "$hash" "$tmp/sample.syn1" | sha256sum --check
+          echo SYN1_INTEROPERABILITY_PASS

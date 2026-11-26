@@ -20,6 +20,25 @@ function check_interop --argument-names root tmp
     echo INTEROPERABILITY_PASS
 end
 
+function check_syn1_interop --argument-names root tmp
+    set -l py "$root/tools-python/.venv/bin/python"
+    set -l manifest "$root/tools-rust/bin-inspect/Cargo.toml"
+    set -l hash dd5dbcf9922b4ea652d4ea62e2a3c562de27b3730e78fb018adbfb5289fe2009
+
+    "$py" "$root/tools-python/generate_syn1.py" "$tmp/sample.syn1" --sizes 3 2 --seed 0 > "$tmp/syn1-python.txt"
+    or return 1
+    cargo run --manifest-path "$manifest" --locked --release --quiet -- --syn1 "$tmp/sample.syn1" > "$tmp/syn1-rust.txt"
+    or return 1
+
+    printf '%s\n' 'records: 2' 'size_bytes: 37' "sha256: $hash" | diff - "$tmp/syn1-python.txt"
+    or return 1
+    printf '%s\n' 'format: SYN1' 'version: 1' 'size_bytes: 37' 'records: 2' 'record[0]: offset=32 size=3' 'record[1]: offset=35 size=2' | diff - "$tmp/syn1-rust.txt"
+    or return 1
+    printf '%s  %s\n' "$hash" "$tmp/sample.syn1" | sha256sum --check
+    or return 1
+    echo SYN1_INTEROPERABILITY_PASS
+end
+
 function validate_tools --argument-names root
     set -l py_dir "$root/tools-python"
     set -l py "$py_dir/.venv/bin/python"
@@ -46,8 +65,10 @@ function validate_tools --argument-names root
     set -l tmp (mktemp -d)
     test -n "$tmp"; and test -d "$tmp"; or return 1
     check_interop "$root" "$tmp"
+    and check_syn1_interop "$root" "$tmp"
     set -l rc $status
-    rm -f -- "$tmp/sample.bin" "$tmp/python.txt" "$tmp/rust.txt"
+    rm -f -- "$tmp/sample.bin" "$tmp/python.txt" "$tmp/rust.txt" \
+        "$tmp/sample.syn1" "$tmp/syn1-python.txt" "$tmp/syn1-rust.txt"
     or return 1
     rmdir -- "$tmp"; or return 1
     test "$rc" -eq 0; or return "$rc"
