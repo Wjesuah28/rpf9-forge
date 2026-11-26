@@ -1,5 +1,7 @@
 //! Bounded, read-only access to independent binary fixtures.
 
+pub mod synthetic;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
     OffsetOverflow,
