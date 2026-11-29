@@ -361,9 +361,27 @@ impl Manager {
         let mut ledger = self.lock()?;
         ledger.publish(snapshot, attributed_to_both, Instant::now())
     }
+    /// Publish against the caller's monotonic clock.
+    pub fn publish_at(
+        &self,
+        snapshot: Snapshot,
+        attributed_to_both: &[ReservationId],
+        now: Instant,
+    ) -> Result<(), Error> {
+        self.lock()?.publish(snapshot, attributed_to_both, now)
+    }
     pub fn reserve(&self, kind: Request, bytes: u64) -> Result<Pending, Error> {
         let mut ledger = self.lock()?;
         let id = ledger.admit(kind, bytes, Instant::now())?;
+        Ok(Pending {
+            manager: self.clone(),
+            id,
+        })
+    }
+    /// Admit against the same monotonic clock used to publish the observation.
+    pub fn reserve_at(&self, kind: Request, bytes: u64, now: Instant) -> Result<Pending, Error> {
+        let mut ledger = self.lock()?;
+        let id = ledger.admit(kind, bytes, now)?;
         Ok(Pending {
             manager: self.clone(),
             id,

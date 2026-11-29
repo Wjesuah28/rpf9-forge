@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use memory_pool::{AllocationId, Fit, Pool};
+use memory_pool::{Fit, Pool, Region};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vram_policy::{Policy, Pressure, Sample};
 
@@ -86,7 +86,7 @@ struct Parent {
 }
 struct Resource {
     parent: Id,
-    slot: Option<AllocationId>,
+    slot: Option<Region>,
     payload: u64,
     occupied: u64,
     fence: Option<u64>,
@@ -460,7 +460,7 @@ impl Engine {
                     r,
                     Resource {
                         parent: id,
-                        slot: Some(region.id),
+                        slot: Some(region),
                         payload: bytes,
                         occupied: region.occupied,
                         fence: None,
@@ -496,7 +496,7 @@ impl Engine {
         } else {
             let mut pool = Pool::new(self.cfg.fit, physical, 1, 256)?;
             let r = pool.allocate(bytes, align)?;
-            (Some(pool), Some(r.id), r.occupied)
+            (Some(pool), Some(r), r.occupied)
         };
         self.next_parent = id;
         self.parents.insert(
@@ -634,14 +634,27 @@ impl Engine {
     }
     pub fn destroyed(&mut self, r: Id) -> Result<(), Error> {
         let e = self.resources.get(&r).ok_or(Error::Unknown)?;
-        let p = self.parents.get_mut(&e.parent).ok_or(Error::Unknown)?;
+        let p = &self.parents[&e.parent];
         if !matches!(p.state, State::Active | State::Draining)
             || e.fence.is_none_or(|f| f > self.completed)
         {
             return Err(Error::Unsafe);
         }
+        self.remove_resource(r)
+    }
+    /// Roll back a placement that has never been prepared for dispatch.
+    pub fn discard_unsubmitted(&mut self, r: Id) -> Result<(), Error> {
+        let e = self.resources.get(&r).ok_or(Error::Unknown)?;
+        if e.fence.is_some() || self.parents[&e.parent].state != State::Active {
+            return Err(Error::Unsafe);
+        }
+        self.remove_resource(r)
+    }
+    fn remove_resource(&mut self, r: Id) -> Result<(), Error> {
+        let e = &self.resources[&r];
+        let p = self.parents.get_mut(&e.parent).ok_or(Error::Unknown)?;
         if let Some(slot) = e.slot {
-            p.pool.as_mut().expect("pooled").free(slot)?;
+            p.pool.as_mut().expect("pooled").free(slot.id)?;
         }
         p.members.remove(&r);
         self.resources.remove(&r);
@@ -668,6 +681,10 @@ impl Engine {
     }
     pub fn parent_of(&self, r: Id) -> Option<Id> {
         self.resources.get(&r).map(|e| e.parent)
+    }
+    /// Offset and extent within the parent returned by `parent_of`.
+    pub fn region(&self, r: Id) -> Option<Region> {
+        self.resources.get(&r)?.slot
     }
     fn timers(&self, key: Key) -> (u64, u64) {
         let (base, min): (u64, u64) = match (self.pressure(), key.size / MIB) {

@@ -16,6 +16,7 @@ members = [
     "physical-pools",
     "pool-retention-refined",
     "physical-retention-decoupled",
+    "vulkan-imv",
 ]
 default-members = [
     ".",
@@ -26,4 +27,5 @@ default-members = [
     "physical-pools",
     "pool-retention-refined",
     "physical-retention-decoupled",
+    "vulkan-imv",
 ]

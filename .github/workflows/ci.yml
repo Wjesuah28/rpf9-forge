@@ -143,6 +143,8 @@ jobs:
           tools-python/.venv/bin/ruff check \
             labs-and-misc/vulkan-memory-lab \
             crates/vram-stack/transactions/audit.py \
-            crates/vram-stack/memory-pool/suite.py
+            crates/vram-stack/memory-pool/suite.py \
+            crates/vram-stack/vulkan-imv/native/run-imv.py
+          tools-python/.venv/bin/python crates/vram-stack/vulkan-imv/native/run-imv.py --dry-run
           tools-python/.venv/bin/python -m pytest -v \
             labs-and-misc/vulkan-memory-lab/test_pressure.py

@@ -14,9 +14,10 @@ memory-pool
     └── physical-pools
         └── pool-retention-refined
 vulkan-memory-lab           (sonda Vulkan y auditor offline)
+vulkan-imv                  (vram-policy + vram-reservations + memory-pool + pool-retention-refined)
 ```
 
-Los ocho crates Rust de la pila VRAM son miembros del único workspace
+Los nueve crates Rust de la pila VRAM son miembros del único workspace
 `crates/vram-stack/` y comparten su `Cargo.lock`.
 
 | Parte | Ubicación | Rol y evidencia |
@@ -32,25 +33,24 @@ Los ocho crates Rust de la pila VRAM son miembros del único workspace
 | `physical-pools` | `crates/vram-stack/physical-pools/` | Protocolo de propietario Vulkan; sus pruebas de ciclo de vida usan modelos CPU, no una GPU. |
 | `pool-retention-refined` | `crates/vram-stack/pool-retention-refined/` | Retención refinada y reconciliación basada en muestras sintéticas. |
 | `physical-retention-decoupled` | `crates/vram-stack/physical-retention-decoupled/` | Coordinador desacoplado, IPC y recuperación; las pruebas estándar usan fixtures C simulados. |
+| `vulkan-imv` | `crates/vram-stack/vulkan-imv/` | Ventana multibatch y propietario Vulkan offscreen con timelines de transferencia y gráficos. |
 | `vulkan-memory-lab` | `labs-and-misc/vulkan-memory-lab/` | El probe C puede recoger telemetría Vulkan real en modo pilot/full; Python audita esa evidencia offline. `test_pressure.py` comprueba reglas con fixtures sintéticos y no ejecuta el probe. |
 
 Las suites Rust y el test Python ofrecen verificaciones reproducibles de
 estados, políticas, reservas, transacciones, presión y auditoría. La CI
-`memory-stack` valida los ocho crates mediante el workspace, además de Ruff y
+`memory-stack` valida los nueve crates mediante el workspace, además de Ruff y
 el test focalizado de presión. Las pruebas de `physical-pools` no requieren
 GPU; `physical-retention-decoupled` compila fixtures C simulados sin Vulkan ni
 NVML. La prueba que necesita compilar el owner real Vulkan/NVML queda marcada
 como ignorada en CI. Cinco pruebas de recuperación requieren expedientes
 históricos que no están en este checkout y también quedan marcadas como
-ignoradas; no se reconstruyen esos insumos. Estas comprobaciones no sustituyen
-una IMV Vulkan ni una prueba con un juego.
+ignoradas. `vulkan-imv` verifica la coordinación con un backend en memoria.
 
 ## Estado consolidado previo a la IMV Vulkan
 
 La integración de los ocho crates consolida las capas de política, reservas,
-transacciones, pools, retención y coordinación desacoplada. El estado probado
-es de software, sintético/offline; la IMV Vulkan física sigue pendiente y no
-se infiere de compilar el owner ni de ejecutar sus fixtures.
+transacciones, pools, retención y coordinación desacoplada. Sus suites
+verifican el software con cargas sintéticas y fixtures offline.
 
 - **Política y reservas:** existen `vram-policy` y
   `vram-reservations`, con pruebas Rust y una dependencia local explícita entre
@@ -72,22 +72,45 @@ acotada que una carga de juego: no se extrapolan a frametimes ni garantizan
 60 FPS. Cualquier afirmación de rendimiento en juego requiere una campaña
 separada, con build, entorno, carga, mediciones y límites documentados.
 
-## Hoja de ruta: Fase 8.6
+## IMV Vulkan de la Fase 8.6
 
-**Objetivo futuro, aún no implementado ni medido:** streaming asíncrono con
-varios batches en vuelo. La implementación deberá conservar límites explícitos
-de memoria y backpressure, y ordenar las operaciones por dependencias:
+Rust agrupa las subasignaciones de un frame en un `SUBMIT_FRAME_BATCH`. La
+ventana admite hasta dos lotes. Las ocho losas de staging de 4 MiB se reciclan
+según la timeline de transferencia, independientemente de las demás losas.
+Los buffers se retiran al completar ambas timelines. Los padres lineales
+son de 16 MiB para trabajo base y de 4 MiB para P2. Los padres óptimos de
+16 MiB alojan los targets de color y profundidad de 1920×1080. Con familias
+distintas, el owner emite una pareja de barreras release/acquire por buffer.
 
-1. Alimentar el flujo de forma incremental, sin duplicar entradas grandes.
-2. Admitir batches acotados con identidad, reserva y fence propios.
-3. No reutilizar ni liberar recursos hasta recibir evidencia de finalización.
-4. Mantener drenaje/cancelación fail-closed y reconciliar los cargos al cerrar.
-5. Validar primero con trazas y propietarios sintéticos; después, realizar un
-   piloto Vulkan controlado antes de cualquier comparación de rendimiento.
+La compuerta de admisión exige presupuesto de hasta 500 ms y evidencia de
+seguridad vigente. El lector AC se consulta a 1 Hz. La presión elevada o
+crítica descarta P2 pendiente y marca para descarte sus resultados en vuelo.
+El trabajo despachado conserva sus recursos hasta completar las dos colas.
 
-La concurrencia, los límites de cola y el tamaño de ventana se deben fijar y
-probar explícitamente; no se deben inferir a partir de resultados de un solo
-batch ni de fixtures sintéticos.
+Desde la raíz, en un host Linux con Vulkan 1.3, `VK_EXT_memory_budget`,
+`VK_EXT_pci_bus_info`, `nvidia-smi`, `glslc` y un compilador C23:
+
+```sh
+cargo build --manifest-path crates/vram-stack/Cargo.toml --offline --workspace --locked --release
+tools-python/.venv/bin/python crates/vram-stack/vulkan-imv/native/run-imv.py --dry-run
+tools-python/.venv/bin/python crates/vram-stack/vulkan-imv/native/run-imv.py --paced-60fps --frames 120 --shader-iters 8
+```
+
+El lanzador también compila Rust y aloja todos los binarios y SPIR-V de la
+sesión en un directorio temporal. El reporte JSON incluye percentiles de
+latencia desde el envío del frame hasta observar ambas timelines, picos de
+memoria comprometida y retenida, asignaciones y liberaciones Vulkan, y
+transferencias de propiedad. La cadencia de `--paced-60fps` limita los envíos.
+
+### Resultados medidos en el host real
+
+En la NVIDIA RTX 3060 Laptop configurada a 75 W, el piloto con Validation
+Layers registró 0 VUID y 0 mensajes de sincronización (`SYNC`). También se
+ejecutó una carga de 600 frames con `--paced-60fps` y un soak con `--unpaced`.
+Estas cifras describen cargas sintéticas offscreen a 1920×1080; no son FPS de
+juegos ni permiten inferir rendimiento, frametimes o compatibilidad en juegos.
+No se dispone aquí de la duración/número de frames del soak ni de los
+percentiles exactos del reporte.
 
 ## Límites operativos
 

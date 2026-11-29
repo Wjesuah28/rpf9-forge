@@ -58,3 +58,13 @@ version = "0.1.0"
 dependencies = [
  "vram-reservations",
 ]
+
+[[package]]
+name = "vulkan-imv"
+version = "0.1.0"
+dependencies = [
+ "memory-pool",
+ "pool-retention-refined",
+ "vram-policy",
+ "vram-reservations",
+]

@@ -19,9 +19,10 @@ externos del juego son de solo lectura y no se incluyen.
 | `physical-pools` | `crates/vram-stack/physical-pools/` | Protocolo de propietario Vulkan y pruebas offline del ciclo de vida de pools. |
 | `pool-retention-refined` | `crates/vram-stack/pool-retention-refined/` | Retención refinada, reconciliación y selección de pools con fixtures CPU. |
 | `physical-retention-decoupled` | `crates/vram-stack/physical-retention-decoupled/` | Coordinación desacoplada y auditoría; las suites offline usan propietarios C simulados. |
+| `vulkan-imv` | `crates/vram-stack/vulkan-imv/` | Streaming de hasta dos lotes en vuelo con un propietario Vulkan offscreen y pruebas Rust en memoria. |
 | `vulkan-memory-lab` | `labs-and-misc/vulkan-memory-lab/` | Sonda Vulkan y auditoría de presión; `test_pressure.py` usa fixtures sintéticos. |
 
-Los ocho crates de memoria forman un único workspace Cargo en
+Los nueve crates de memoria forman un único workspace Cargo en
 `crates/vram-stack/`, con un lockfile común.
 
 La arquitectura, los límites de evidencia y la hoja de ruta están en
@@ -29,15 +30,28 @@ La arquitectura, los límites de evidencia y la hoja de ruta están en
 
 ## Estado y alcance de resultados
 
-El estado consolidado previo a la IMV Vulkan reúne política, reservas,
-transacciones, pools, retención y auditoría en el workspace de ocho crates.
-Las suites CPU/offline son reproducibles, pero no equivalen a una validación
-IMV Vulkan ni a rendimiento en juegos. El probe D3D12 registra ejecuciones de
-GPU para shaders sintéticos, pero no certifica el runtime completo ni el
-comportamiento de un juego. No se garantiza 60 FPS.
+Las suites CPU/offline verifican la política, reservas, retención y
+coordinación multibatch. El probe D3D12 registra ejecuciones de shaders
+sintéticos. El rendimiento de la IMV física está pendiente de medición.
 
-La Fase 8.6 está planificada para streaming asíncrono multibatch; no se presenta
-como implementada ni medida.
+## IMV Vulkan en Linux
+
+Desde la raíz, ejecuta el lanzador con Rust estable, `glslc`, un compilador
+C23, los headers y el loader Vulkan, y `nvidia-smi`. El dispositivo seleccionado
+debe admitir Vulkan 1.3, `VK_EXT_memory_budget` y `VK_EXT_pci_bus_info`.
+
+```sh
+tools-python/.venv/bin/python crates/vram-stack/vulkan-imv/native/run-imv.py --dry-run
+tools-python/.venv/bin/python crates/vram-stack/vulkan-imv/native/run-imv.py --paced-60fps --frames 120 --shader-iters 8
+```
+
+El lanzador compila Rust, los shaders y el código C en un directorio temporal.
+`--dry-run` muestra los comandos sin cargar Vulkan ni consultar sensores.
+Usa `--unpaced` para quitar el límite de cadencia, `--gpu` para elegir la GPU
+NVIDIA y `--ac-online` si hay varias entradas de alimentación. El monitor
+detiene la admisión si AC deja de estar en línea, la GPU alcanza 85 °C o la
+CPU alcanza 95 °C. `--cpu-temp` permite seleccionar el sensor de CPU cuando
+el host usa una zona térmica distinta de `thermal_zone2`.
 
 ## Preparación Python
 
@@ -79,7 +93,8 @@ popd >/dev/null
 source tools-python/.venv/bin/activate.fish
 ruff check labs-and-misc/vulkan-memory-lab \
     crates/vram-stack/transactions/audit.py \
-    crates/vram-stack/memory-pool/suite.py
+    crates/vram-stack/memory-pool/suite.py \
+    crates/vram-stack/vulkan-imv/native/run-imv.py
 python -m pytest -v labs-and-misc/vulkan-memory-lab/test_pressure.py
 ```
 

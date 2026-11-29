@@ -1,0 +1,10 @@
+[package]
+name = "vulkan-imv"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+memory-pool = { path = "../memory-pool" }
+pool-retention-refined = { path = "../pool-retention-refined" }
+vram-policy = { path = ".." }
+vram-reservations = { path = "../reservations" }
