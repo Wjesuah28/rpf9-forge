@@ -12,3 +12,7 @@ build-win64/
 *.zip
 *.7z
 .cache/
+.ruff_cache/
+*.csv
+*.cache*
+.pytest_cache/
