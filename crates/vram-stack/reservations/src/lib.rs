@@ -18,13 +18,14 @@
 //! All owners for a device must share this manager and keep it alive throughout resource use.
 //! Terminal records are retained for lifecycle diagnostics for this finite laboratory run.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use vram_policy::{Decision, Headroom, PHYSICAL_MIB, Policy, Pressure, Sample};
 
 pub const MIB: u64 = 1 << 20;
 pub const DEFAULT_TTL: Duration = Duration::from_millis(500);
+pub const DEFAULT_MAX_TERMINAL_RECORDS: usize = 4096;
 
 pub const fn bytes_to_mib_floor(bytes: u64) -> u64 {
     bytes / MIB
@@ -120,6 +121,8 @@ struct Ledger {
     manager: u64,
     last_id: u64,
     ttl: Duration,
+    max_terminal_records: usize,
+    terminal_order: VecDeque<ReservationId>,
     last_generation: Option<u64>,
     last_capture: Option<Instant>,
     observation: Result<Observation, Error>,
@@ -281,26 +284,36 @@ impl Ledger {
     }
 
     fn transition(&mut self, id: ReservationId, target: Phase) -> Result<(), Error> {
-        let entry = self.entries.get_mut(&id).ok_or(Error::UnknownId)?;
-        match (entry.phase, target) {
-            (Phase::Pending, Phase::Confirmed) => {
-                self.confirmed = self
-                    .confirmed
-                    .checked_add(entry.bytes)
-                    .ok_or(Error::Overflow)?;
-                self.pending -= entry.bytes;
-                entry.confirmed_at = Some(Instant::now());
-            }
-            (Phase::Pending, Phase::Cancelled) => self.pending -= entry.bytes,
-            (Phase::Confirmed, Phase::Released) => {
-                self.confirmed -= entry.bytes;
-                if self.credits.remove(&id) {
-                    self.credited -= entry.bytes;
+        let terminal = {
+            let entry = self.entries.get_mut(&id).ok_or(Error::UnknownId)?;
+            match (entry.phase, target) {
+                (Phase::Pending, Phase::Confirmed) => {
+                    self.confirmed = self
+                        .confirmed
+                        .checked_add(entry.bytes)
+                        .ok_or(Error::Overflow)?;
+                    self.pending -= entry.bytes;
+                    entry.confirmed_at = Some(Instant::now());
                 }
+                (Phase::Pending, Phase::Cancelled) => self.pending -= entry.bytes,
+                (Phase::Confirmed, Phase::Released) => {
+                    self.confirmed -= entry.bytes;
+                    if self.credits.remove(&id) {
+                        self.credited -= entry.bytes;
+                    }
+                }
+                _ => return Err(Error::InvalidState(entry.phase)),
             }
-            _ => return Err(Error::InvalidState(entry.phase)),
+            entry.phase = target;
+            matches!(target, Phase::Cancelled | Phase::Released)
+        };
+        if terminal {
+            self.terminal_order.push_back(id);
+            while self.terminal_order.len() > self.max_terminal_records {
+                let oldest = self.terminal_order.pop_front().expect("length checked");
+                self.entries.remove(&oldest);
+            }
         }
-        entry.phase = target;
         Ok(())
     }
 }
@@ -313,6 +326,9 @@ impl Manager {
         Self::with_ttl(DEFAULT_TTL)
     }
     pub fn with_ttl(ttl: Duration) -> Result<Self, Error> {
+        Self::with_limits(ttl, DEFAULT_MAX_TERMINAL_RECORDS)
+    }
+    pub fn with_limits(ttl: Duration, max_terminal_records: usize) -> Result<Self, Error> {
         static LAST_MANAGER: Mutex<u64> = Mutex::new(0);
         let mut scope = LAST_MANAGER.lock().map_err(|_| Error::Poisoned)?;
         *scope = scope.checked_add(1).ok_or(Error::Overflow)?;
@@ -320,6 +336,8 @@ impl Manager {
             manager: *scope,
             last_id: 0,
             ttl,
+            max_terminal_records,
+            terminal_order: VecDeque::new(),
             last_generation: None,
             last_capture: None,
             observation: Err(Error::NoTelemetry),

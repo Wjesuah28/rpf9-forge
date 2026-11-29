@@ -97,25 +97,39 @@ jobs:
           rustc +stable --version
           cargo +stable --version
 
-      - name: Rust memory stack checks
+      - name: Build offline C test fixtures
         shell: bash
+        env:
+          RETENTION_TEST_ROOT: ${{ runner.temp }}/retention-tests
+          RETENTION_TEST_OWNER: ${{ runner.temp }}/retention-test-fixtures/mock-owner
         run: |
           set -euo pipefail
-          for crate in \
-            crates/vram-stack \
-            crates/vram-stack/transactions \
-            crates/vram-stack/memory-pool
-          do
-            echo "::group::Rust checks: $crate"
-            (
-              cd "$crate"
-              cargo +stable fmt --check
-              cargo +stable clippy --locked --all-targets -- -D warnings
-              cargo +stable test --locked
-              cargo +stable build --locked --release
-            )
-            echo "::endgroup::"
-          done
+          fixtures="$RUNNER_TEMP/retention-test-fixtures"
+          source=crates/vram-stack/physical-retention-decoupled
+          mkdir -p "$fixtures" "$RETENTION_TEST_ROOT"
+          cc -std=gnu11 -O2 "$source/fixtures/mock-owner.c" -o "$fixtures/mock-owner"
+          cc -std=gnu11 -O2 "$source/ac-reader.c" -o "$fixtures/ac-reader"
+          cc -std=gnu11 -O2 -DAC_TEST_IGNORE_TERM "$source/ac-reader.c" -o "$fixtures/ac-reader-ignore"
+          cc -std=gnu11 -O2 -DAC_TEST_WRONG_FRAMES "$source/ac-reader.c" -o "$fixtures/ac-reader-wrong-frames"
+          cc -std=gnu11 -O2 "$source/fixtures/ac-extra-fd.c" -o "$fixtures/ac-reader-extra-fd"
+          echo "RETENTION_TEST_ROOT=$RETENTION_TEST_ROOT" >> "$GITHUB_ENV"
+          echo "RETENTION_TEST_OWNER=$RETENTION_TEST_OWNER" >> "$GITHUB_ENV"
+
+      - name: Rust workspace formatting
+        run: cargo +stable fmt --all -- --check
+        working-directory: crates/vram-stack
+
+      - name: Rust workspace Clippy
+        run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
+        working-directory: crates/vram-stack
+
+      - name: Rust workspace tests
+        run: cargo +stable test --workspace --locked
+        working-directory: crates/vram-stack
+
+      - name: Rust workspace release build
+        run: cargo +stable build --workspace --locked --release
+        working-directory: crates/vram-stack
 
       - name: Python environment
         working-directory: tools-python

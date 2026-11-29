@@ -1,0 +1,10 @@
+[package]
+name = "physical-retention-decoupled"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pool-retention-refined = { path = "../pool-retention-refined" }
+memory-pool = { path = "../memory-pool" }
+physical-pools = { path = "../physical-pools" }
+vram-policy = { path = ".." }

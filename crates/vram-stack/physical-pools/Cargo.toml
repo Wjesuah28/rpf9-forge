@@ -1,0 +1,9 @@
+[package]
+name = "physical-pools"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pool-vulkan-adapter = { path = "../pool-vulkan-adapter" }
+memory-pool = { path = "../memory-pool" }
+vram-reservations = { path = "../reservations" }

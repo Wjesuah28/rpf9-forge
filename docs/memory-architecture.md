@@ -4,12 +4,20 @@
 
 ```text
 vram-policy
-└── vram-reservations
-    └── vram-transactions
+├── vram-reservations
+│   └── vram-transactions
+└── pool-retention-refined
+    └── physical-retention-decoupled
 
-memory-pool                 (comparación independiente de allocators)
+memory-pool
+└── pool-vulkan-adapter
+    └── physical-pools
+        └── pool-retention-refined
 vulkan-memory-lab           (sonda Vulkan y auditor offline)
 ```
+
+Los ocho crates Rust de la pila VRAM son miembros del único workspace
+`crates/vram-stack/` y comparten su `Cargo.lock`.
 
 | Parte | Ubicación | Rol y evidencia |
 |---|---|---|
@@ -18,23 +26,37 @@ vulkan-memory-lab           (sonda Vulkan y auditor offline)
 | `d3d12-pso-probe` | `labs-and-misc/d3d12-pso-probe/` | Probe D3D12 de shaders sintéticos ejecutado bajo Wine/Proton. Su README registra resultados de GPU y deja explícito que no resuelve el breakpoint de un juego. |
 | `vram-policy` | `crates/vram-stack/` | Crate Rust Edition 2024 con reglas de presión y admisión. |
 | `vram-reservations` | `crates/vram-stack/reservations/` | Crate del workspace que consume `vram-policy` y representa reservas. |
-| `vram-transactions` | `crates/vram-stack/transactions/` | Workspace separado que consume `vram-reservations`; aporta IPC y auditoría de transacciones. |
-| `memory-pool` | `crates/vram-stack/memory-pool/` | Crate separado con ejecutor y suite que generan trazas CPU sintéticas para comparar estrategias. |
+| `vram-transactions` | `crates/vram-stack/transactions/` | Crate del workspace que consume `vram-reservations`; aporta IPC y auditoría de transacciones. |
+| `memory-pool` | `crates/vram-stack/memory-pool/` | Pools y suite de trazas CPU sintéticas para comparar estrategias. |
+| `pool-vulkan-adapter` | `crates/vram-stack/pool-vulkan-adapter/` | Adaptador y modelo de colas/fences sobre `memory-pool`; sus tests son sintéticos. |
+| `physical-pools` | `crates/vram-stack/physical-pools/` | Protocolo de propietario Vulkan; sus pruebas de ciclo de vida usan modelos CPU, no una GPU. |
+| `pool-retention-refined` | `crates/vram-stack/pool-retention-refined/` | Retención refinada y reconciliación basada en muestras sintéticas. |
+| `physical-retention-decoupled` | `crates/vram-stack/physical-retention-decoupled/` | Coordinador desacoplado, IPC y recuperación; las pruebas estándar usan fixtures C simulados. |
 | `vulkan-memory-lab` | `labs-and-misc/vulkan-memory-lab/` | El probe C puede recoger telemetría Vulkan real en modo pilot/full; Python audita esa evidencia offline. `test_pressure.py` comprueba reglas con fixtures sintéticos y no ejecuta el probe. |
 
 Las suites Rust y el test Python ofrecen verificaciones reproducibles de
 estados, políticas, reservas, transacciones, presión y auditoría. La CI
-`memory-stack` ejecuta fmt, Clippy, tests y builds para los tres crates Rust,
-más Ruff y el test focalizado de presión. La CI no sustituye un piloto Vulkan
-ni una prueba con un juego.
+`memory-stack` valida los ocho crates mediante el workspace, además de Ruff y
+el test focalizado de presión. Las pruebas de `physical-pools` no requieren
+GPU; `physical-retention-decoupled` compila fixtures C simulados sin Vulkan ni
+NVML. La prueba que necesita compilar el owner real Vulkan/NVML queda marcada
+como ignorada en CI. Cinco pruebas de recuperación requieren expedientes
+históricos que no están en este checkout y también quedan marcadas como
+ignoradas; no se reconstruyen esos insumos. Estas comprobaciones no sustituyen
+una IMV Vulkan ni una prueba con un juego.
 
-## Estado verificado: Fases 8.5A y 8.5B
+## Estado consolidado previo a la IMV Vulkan
 
-- **8.5A — política y reservas:** existen `vram-policy` y
+La integración de los ocho crates consolida las capas de política, reservas,
+transacciones, pools, retención y coordinación desacoplada. El estado probado
+es de software, sintético/offline; la IMV Vulkan física sigue pendiente y no
+se infiere de compilar el owner ni de ejecutar sus fixtures.
+
+- **Política y reservas:** existen `vram-policy` y
   `vram-reservations`, con pruebas Rust y una dependencia local explícita entre
   ambos. Los resultados de la lógica de admisión y de sus fixtures deben
   interpretarse como evidencia de software, no como mediciones de FPS.
-- **8.5B — transacciones, pools y laboratorio:** están presentes
+- **Transacciones, pools y laboratorio:** están presentes
   `vram-transactions`, `memory-pool` y `vulkan-memory-lab`; las herramientas
   separan el replay sintético y las auditorías de una ejecución física
   controlada. Los tests de `test_pressure.py` solo usan datos construidos en

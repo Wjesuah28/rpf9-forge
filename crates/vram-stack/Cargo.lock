@@ -3,6 +3,45 @@
 version = 4
 
 [[package]]
+name = "memory-pool"
+version = "0.1.0"
+
+[[package]]
+name = "physical-pools"
+version = "0.1.0"
+dependencies = [
+ "memory-pool",
+ "pool-vulkan-adapter",
+ "vram-reservations",
+]
+
+[[package]]
+name = "physical-retention-decoupled"
+version = "0.1.0"
+dependencies = [
+ "memory-pool",
+ "physical-pools",
+ "pool-retention-refined",
+ "vram-policy",
+]
+
+[[package]]
+name = "pool-retention-refined"
+version = "0.1.0"
+dependencies = [
+ "memory-pool",
+ "physical-pools",
+ "vram-policy",
+]
+
+[[package]]
+name = "pool-vulkan-adapter"
+version = "0.1.0"
+dependencies = [
+ "memory-pool",
+]
+
+[[package]]
 name = "vram-policy"
 version = "0.1.0"
 
@@ -11,4 +50,11 @@ name = "vram-reservations"
 version = "0.1.0"
 dependencies = [
  "vram-policy",
+]
+
+[[package]]
+name = "vram-transactions"
+version = "0.1.0"
+dependencies = [
+ "vram-reservations",
 ]

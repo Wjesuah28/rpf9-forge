@@ -15,18 +15,24 @@ externos del juego son de solo lectura y no se incluyen.
 | `vram-reservations` | `crates/vram-stack/reservations/` | Reservas tipadas, dependiente de `vram-policy`. |
 | `vram-transactions` | `crates/vram-stack/transactions/` | Coordinación y auditoría de transacciones; depende de `vram-reservations`. |
 | `memory-pool` | `crates/vram-stack/memory-pool/` | Comparación de estrategias de asignación mediante trazas CPU sintéticas. |
+| `pool-vulkan-adapter` | `crates/vram-stack/pool-vulkan-adapter/` | Adaptador de pools y protocolo de colas/fences validado con modelos sintéticos. |
+| `physical-pools` | `crates/vram-stack/physical-pools/` | Protocolo de propietario Vulkan y pruebas offline del ciclo de vida de pools. |
+| `pool-retention-refined` | `crates/vram-stack/pool-retention-refined/` | Retención refinada, reconciliación y selección de pools con fixtures CPU. |
+| `physical-retention-decoupled` | `crates/vram-stack/physical-retention-decoupled/` | Coordinación desacoplada y auditoría; las suites offline usan propietarios C simulados. |
 | `vulkan-memory-lab` | `labs-and-misc/vulkan-memory-lab/` | Sonda Vulkan y auditoría de presión; `test_pressure.py` usa fixtures sintéticos. |
+
+Los ocho crates de memoria forman un único workspace Cargo en
+`crates/vram-stack/`, con un lockfile común.
 
 La arquitectura, los límites de evidencia y la hoja de ruta están en
 [docs/memory-architecture.md](docs/memory-architecture.md).
 
 ## Estado y alcance de resultados
 
-El estado documentado llega a las Fases 8.5A/8.5B: están presentes las capas
-de política, reservas, transacciones y memory-pool, junto con suites de pruebas
-y herramientas de auditoría. La CI incluye validación Rust y Python para ellas.
-Los resultados de trazas, fixtures y modelos son sintéticos y reproducibles;
-no equivalen a rendimiento en juegos. El probe D3D12 registra ejecuciones de
+El estado consolidado previo a la IMV Vulkan reúne política, reservas,
+transacciones, pools, retención y auditoría en el workspace de ocho crates.
+Las suites CPU/offline son reproducibles, pero no equivalen a una validación
+IMV Vulkan ni a rendimiento en juegos. El probe D3D12 registra ejecuciones de
 GPU para shaders sintéticos, pero no certifica el runtime completo ni el
 comportamiento de un juego. No se garantiza 60 FPS.
 
@@ -46,14 +52,29 @@ cd ..
 ## Validación local en Fish
 
 ```fish
-for crate in crates/vram-stack crates/vram-stack/transactions crates/vram-stack/memory-pool
-    pushd $crate >/dev/null; or exit 1
-    cargo fmt --check; or exit 1
-    cargo clippy --locked --all-targets -- -D warnings; or exit 1
-    cargo test --locked; or exit 1
-    cargo build --locked --release; or exit 1
-    popd >/dev/null
-end
+set fixtures crates/vram-stack/target/retention-test-fixtures
+mkdir -p $fixtures crates/vram-stack/target/retention-tests
+cc -std=gnu11 -O2 crates/vram-stack/physical-retention-decoupled/fixtures/mock-owner.c \
+    -o $fixtures/mock-owner; or exit 1
+cc -std=gnu11 -O2 crates/vram-stack/physical-retention-decoupled/ac-reader.c \
+    -o $fixtures/ac-reader; or exit 1
+cc -std=gnu11 -O2 -DAC_TEST_IGNORE_TERM \
+    crates/vram-stack/physical-retention-decoupled/ac-reader.c \
+    -o $fixtures/ac-reader-ignore; or exit 1
+cc -std=gnu11 -O2 -DAC_TEST_WRONG_FRAMES \
+    crates/vram-stack/physical-retention-decoupled/ac-reader.c \
+    -o $fixtures/ac-reader-wrong-frames; or exit 1
+cc -std=gnu11 -O2 crates/vram-stack/physical-retention-decoupled/fixtures/ac-extra-fd.c \
+    -o $fixtures/ac-reader-extra-fd; or exit 1
+set -lx RETENTION_TEST_ROOT "$PWD/crates/vram-stack/target/retention-tests"
+set -lx RETENTION_TEST_OWNER "$PWD/$fixtures/mock-owner"
+
+pushd crates/vram-stack >/dev/null
+cargo +stable fmt --all -- --check; or exit 1
+cargo +stable clippy --workspace --locked --all-targets -- -D warnings; or exit 1
+cargo +stable test --workspace --locked; or exit 1
+cargo +stable build --workspace --locked --release; or exit 1
+popd >/dev/null
 
 source tools-python/.venv/bin/activate.fish
 ruff check labs-and-misc/vulkan-memory-lab \

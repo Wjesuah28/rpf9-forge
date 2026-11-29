@@ -142,6 +142,10 @@ fn explicit_lifecycle_and_raii() {
 fn invalid_stale_future_and_out_of_order() {
     let m = Manager::new().unwrap();
     assert_eq!(m.lock().unwrap().ttl, Duration::from_millis(500));
+    assert_eq!(
+        m.lock().unwrap().max_terminal_records,
+        DEFAULT_MAX_TERMINAL_RECORDS
+    );
     denied(m.reserve(Request::Essential, 1), Error::NoTelemetry);
     let now = Instant::now();
     let old = snapshot(1, now - Duration::from_secs(2), 638);
@@ -514,4 +518,64 @@ fn concurrent_budget_cut_and_admission_are_indivisible() {
         assert_eq!(m.status().unwrap().remaining_bytes, Ok(100 * MIB));
         audit(&m);
     }
+}
+
+#[test]
+fn terminal_records_are_bounded_while_active_reservations_remain() {
+    const TERMINAL_LIMIT: usize = 3;
+    const ACTIVE_COUNT: usize = 2;
+    let m = Manager::with_limits(Duration::from_secs(60), TERMINAL_LIMIT).unwrap();
+    feed(&m, base_time(), 1, 638);
+    let active: Vec<_> = (0..ACTIVE_COUNT)
+        .map(|_| m.reserve(Request::Essential, 1).unwrap())
+        .collect();
+
+    for index in 0..12 {
+        let pending = m.reserve(Request::Essential, 1).unwrap();
+        let id = pending.id();
+        if index % 2 == 0 {
+            m.cancel(id).unwrap();
+        } else {
+            m.confirm(id).unwrap();
+            m.release(id).unwrap();
+        }
+        drop(pending);
+
+        let ledger = m.lock().unwrap();
+        assert!(ledger.entries.len() <= TERMINAL_LIMIT + ACTIVE_COUNT);
+        assert_eq!(
+            ledger.terminal_order.len(),
+            ledger
+                .entries
+                .values()
+                .filter(|e| { matches!(e.phase, Phase::Cancelled | Phase::Released) })
+                .count()
+        );
+    }
+    drop(active);
+}
+
+#[test]
+fn purged_terminal_records_are_unknown_but_recent_transitions_remain_invalid() {
+    let m = Manager::with_limits(Duration::from_secs(60), 1).unwrap();
+    feed(&m, base_time(), 1, 638);
+
+    let first = m.reserve(Request::Essential, 1).unwrap();
+    let first_id = first.id();
+    m.cancel(first_id).unwrap();
+    assert_eq!(
+        m.cancel(first_id),
+        Err(Error::InvalidState(Phase::Cancelled))
+    );
+    drop(first);
+
+    let second = m.reserve(Request::Essential, 1).unwrap();
+    let second_id = second.id();
+    m.cancel(second_id).unwrap();
+    assert_eq!(m.phase(first_id), Err(Error::UnknownId));
+    assert_eq!(
+        m.cancel(second_id),
+        Err(Error::InvalidState(Phase::Cancelled))
+    );
+    drop(second);
 }
