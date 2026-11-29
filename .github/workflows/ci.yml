@@ -80,3 +80,55 @@ jobs:
           printf '%s\n' 'format: SYN1' 'version: 1' 'size_bytes: 37' 'records: 2' 'record[0]: offset=32 size=3' 'record[1]: offset=35 size=2' | diff - "$tmp/syn1-rust.txt"
           printf '%s  %s\n' "$hash" "$tmp/sample.syn1" | sha256sum --check
           echo SYN1_INTEROPERABILITY_PASS
+
+  memory-stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustc +stable --version
+          cargo +stable --version
+
+      - name: Rust memory stack checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          for crate in \
+            crates/vram-stack \
+            crates/vram-stack/transactions \
+            crates/vram-stack/memory-pool
+          do
+            echo "::group::Rust checks: $crate"
+            (
+              cd "$crate"
+              cargo +stable fmt --check
+              cargo +stable clippy --locked --all-targets -- -D warnings
+              cargo +stable test --locked
+              cargo +stable build --locked --release
+            )
+            echo "::endgroup::"
+          done
+
+      - name: Python environment
+        working-directory: tools-python
+        run: |
+          python3 --version
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+
+      - name: Vulkan memory lab Python checks
+        run: |
+          tools-python/.venv/bin/ruff check \
+            labs-and-misc/vulkan-memory-lab \
+            crates/vram-stack/transactions/audit.py \
+            crates/vram-stack/memory-pool/suite.py
+          tools-python/.venv/bin/python -m pytest -v \
+            labs-and-misc/vulkan-memory-lab/test_pressure.py

@@ -1,0 +1,9 @@
+[package]
+name = "vram-transactions"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+vram-reservations = { path = "../reservations" }
